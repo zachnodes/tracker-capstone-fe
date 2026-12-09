@@ -25,48 +25,69 @@ import {
   Zap,
   Calendar,
 } from "lucide-react";
+import { useAnalytics } from "../hooks/useAnalytics";
+import type { WinLossGroup } from "../hooks/useAnalytics";
 
-// Mock data for charts
-const weeklyPerformanceData = [
-  { week: "Week 1", wins: 12, losses: 8, winRate: 60 },
-  { week: "Week 2", wins: 15, losses: 6, winRate: 71 },
-  { week: "Week 3", wins: 10, losses: 9, winRate: 53 },
-  { week: "Week 4", wins: 14, losses: 7, winRate: 67 },
-  { week: "Week 5", wins: 18, losses: 5, winRate: 78 },
-  { week: "Week 6", wins: 9, losses: 10, winRate: 47 },
-];
+const CHARACTER_COLORS: Record<string, string> = {
+  Fox: "#FF6B35",
+  Falco: "#4ECDC4",
+  Marth: "#6C5CE7",
+  Sheik: "#F9CA24",
+  "Captain Falcon": "#00D2D3",
+  Jigglypuff: "#E87AAD",
+  Peach: "#F56FA0",
+  Samus: "#C47A2A",
+  Pikachu: "#F0C040",
+  "Ice Climbers": "#6AB8E8",
+};
+const FALLBACK_COLORS = ["#a78bfa", "#f472b6", "#34d399", "#fbbf24", "#60a5fa", "#f87171"];
 
-const characterUsageData = [
-  { character: "Fox", matches: 45, color: "#FF6B35" },
-  { character: "Falco", matches: 28, color: "#4ECDC4" },
-  { character: "Marth", matches: 22, color: "#6C5CE7" },
-  { character: "Sheik", matches: 18, color: "#F9CA24" },
-  { character: "Captain Falcon", matches: 14, color: "#00D2D3" },
-];
+function toWeekPoint(group: WinLossGroup) {
+  return { week: group.name, wins: group.wins, losses: group.losses, winRate: group.winRate };
+}
 
-const matchupData = [
-  { opponent: "Fox", wins: 15, losses: 10, winRate: 60 },
-  { opponent: "Falco", wins: 12, losses: 8, winRate: 60 },
-  { opponent: "Marth", wins: 8, losses: 12, winRate: 40 },
-  { opponent: "Sheik", wins: 10, losses: 9, winRate: 53 },
-  { opponent: "Jigglypuff", wins: 18, losses: 6, winRate: 75 },
-  { opponent: "Peach", wins: 11, losses: 8, winRate: 58 },
-];
+function toCharacterSlice(group: WinLossGroup, index: number) {
+  return {
+    character: group.name,
+    matches: group.games,
+    color: CHARACTER_COLORS[group.name] ?? FALLBACK_COLORS[index % FALLBACK_COLORS.length],
+  };
+}
 
-const stageData = [
-  { stage: "Battlefield", wins: 22, losses: 15 },
-  { stage: "Final Destination", wins: 18, losses: 12 },
-  { stage: "Dream Land", wins: 15, losses: 10 },
-  { stage: "Fountain of Dreams", wins: 12, losses: 8 },
-  { stage: "Yoshi's Story", wins: 8, losses: 6 },
-  { stage: "Pokemon Stadium", wins: 6, losses: 4 },
-];
+function toMatchup(group: WinLossGroup) {
+  return { opponent: group.name, wins: group.wins, losses: group.losses, winRate: group.winRate };
+}
+
+function toStage(group: WinLossGroup) {
+  return { stage: group.name, wins: group.wins, losses: group.losses };
+}
 
 interface AnalyticsProps {
   onBack: () => void;
 }
 
 export function Analytics({ onBack }: AnalyticsProps) {
+  const { data, isLoading, isError } = useAnalytics();
+
+  const weeklyPerformanceData = data ? data.byWeek.map(toWeekPoint) : [];
+  const characterUsageData = data ? data.byCharacter.map(toCharacterSlice) : [];
+  const matchupData = data ? data.byOpponentCharacter.map(toMatchup) : [];
+  const stageData = data ? data.byStage.map(toStage) : [];
+
+  // Shown in place of the charts when there's nothing to chart yet
+  let notice: string | null = null;
+  if (isLoading) {
+    notice = "Loading your analytics... (each replay is read from storage, so this can take a few seconds)";
+  } else if (isError || !data) {
+    notice = "Couldn't load analytics. Make sure the API is running and you're logged in.";
+  } else if (!data.hasConnectCode) {
+    notice = "Set your Slippi connect code to see analytics. It's how we know which player in each replay is you.";
+  } else if (data.gamesAnalyzed === 0) {
+    notice = data.gamesSkipped > 0
+      ? `None of your ${data.gamesSkipped} replays include your connect code. Check that it matches what Slippi shows.`
+      : "No processed replays yet. Upload a .slp file from the Dashboard to get started.";
+  }
+
   return (
     <div className="min-h-screen w-full bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950">
       {/* Animated Grid Pattern */}
@@ -104,57 +125,71 @@ export function Analytics({ onBack }: AnalyticsProps) {
 
       {/* Main Content */}
       <main className="relative z-10 container mx-auto px-4 py-8">
+        {notice || !data ? (
+          <Card className="border-slate-800 bg-slate-900/90 backdrop-blur-sm">
+            <CardContent className="py-12 text-center">
+              <p className="text-slate-400">{notice}</p>
+            </CardContent>
+          </Card>
+        ) : (
+        <>
         {/* Key Insights Cards */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
           <Card className="border-slate-800 bg-slate-900/90 backdrop-blur-sm">
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between">
-                <CardDescription className="text-slate-400">Current Form</CardDescription>
-                <TrendingUp className="w-4 h-4 text-green-500" />
+                <CardDescription className="text-slate-400">Win Rate</CardDescription>
+                {data.winRate >= 50
+                  ? <TrendingUp className="w-4 h-4 text-green-500" />
+                  : <TrendingDown className="w-4 h-4 text-red-500" />}
               </div>
-              <CardTitle className="text-2xl text-white">Improving</CardTitle>
+              <CardTitle className="text-2xl text-white">{data.winRate}%</CardTitle>
             </CardHeader>
             <CardContent>
-              <p className="text-sm text-slate-400">+15% win rate this month</p>
+              <p className="text-sm text-slate-400">{data.wins}W - {data.losses}L</p>
             </CardContent>
           </Card>
 
           <Card className="border-slate-800 bg-slate-900/90 backdrop-blur-sm">
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between">
-                <CardDescription className="text-slate-400">Best Day</CardDescription>
+                <CardDescription className="text-slate-400">Games Analyzed</CardDescription>
                 <Calendar className="w-4 h-4 text-blue-500" />
               </div>
-              <CardTitle className="text-2xl text-white">Friday</CardTitle>
+              <CardTitle className="text-2xl text-white">{data.gamesAnalyzed}</CardTitle>
             </CardHeader>
             <CardContent>
-              <p className="text-sm text-slate-400">68% win rate on Fridays</p>
+              <p className="text-sm text-slate-400">
+                {data.gamesSkipped > 0 ? `${data.gamesSkipped} skipped (connect code not found)` : "From your uploaded replays"}
+              </p>
             </CardContent>
           </Card>
 
           <Card className="border-slate-800 bg-slate-900/90 backdrop-blur-sm">
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between">
-                <CardDescription className="text-slate-400">Avg Games/Day</CardDescription>
+                <CardDescription className="text-slate-400">Avg Damage / Game</CardDescription>
                 <Zap className="w-4 h-4 text-yellow-500" />
               </div>
-              <CardTitle className="text-2xl text-white">8.3</CardTitle>
+              <CardTitle className="text-2xl text-white">{data.avgDamage}%</CardTitle>
             </CardHeader>
             <CardContent>
-              <p className="text-sm text-slate-400">Consistent activity</p>
+              <p className="text-sm text-slate-400">{data.avgKills} kills per game</p>
             </CardContent>
           </Card>
 
           <Card className="border-slate-800 bg-slate-900/90 backdrop-blur-sm">
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between">
-                <CardDescription className="text-slate-400">Peak Rank</CardDescription>
+                <CardDescription className="text-slate-400">Neutral Win Rate</CardDescription>
                 <Award className="w-4 h-4 text-purple-500" />
               </div>
-              <CardTitle className="text-2xl text-white">#47</CardTitle>
+              <CardTitle className="text-2xl text-white">{data.avgNeutralWinRate}%</CardTitle>
             </CardHeader>
             <CardContent>
-              <p className="text-sm text-slate-400">Regional ranking</p>
+              <p className="text-sm text-slate-400">
+                {data.avgOpeningsPerKill} openings/kill · {data.avgDamagePerOpening} dmg/opening
+              </p>
             </CardContent>
           </Card>
         </div>
@@ -164,7 +199,7 @@ export function Analytics({ onBack }: AnalyticsProps) {
           <CardHeader>
             <CardTitle className="text-white">Weekly Performance Trend</CardTitle>
             <CardDescription className="text-slate-400">
-              Win rate and match results over the past 6 weeks
+              Wins, losses and win rate by week
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -215,7 +250,7 @@ export function Analytics({ onBack }: AnalyticsProps) {
             <CardHeader>
               <CardTitle className="text-white">Character Usage</CardTitle>
               <CardDescription className="text-slate-400">
-                Distribution of characters you've played
+                How often you've played each character
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -370,6 +405,8 @@ export function Analytics({ onBack }: AnalyticsProps) {
             </div>
           </CardContent>
         </Card>
+        </>
+        )}
       </main>
     </div>
   );

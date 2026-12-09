@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Play,
   Pause,
@@ -12,9 +12,26 @@ import {
   FolderOpen,
   ChevronRight,
 } from "lucide-react";
+import { ReplayCanvas } from "./ReplayCanvas";
+import { useReplayFrames } from "../hooks/useReplayFrames";
+import type { PlayerOverallStats, ReplayPlayerSettings, ResolvedFrame } from "../hooks/useReplayFrames";
+import { useReplays } from "../hooks/useReplays";
+import type { ReplaySummary } from "../hooks/useReplays";
+import { stagesById } from "../stages";
 import { Button } from "./ui/button";
 
 // ─── Data ─────────────────────────────────────────────────────────────────────
+
+const FRAMES_PER_SECOND = 60;
+const SKIP_FRAMES = 5 * FRAMES_PER_SECOND; // skip buttons jump 5 seconds
+
+// Slippi external character IDs, in order (0 = Captain Falcon ... 25 = Ganondorf)
+const CHARACTER_NAMES = [
+  "Captain Falcon", "Donkey Kong", "Fox", "Mr. Game & Watch", "Kirby", "Bowser",
+  "Link", "Luigi", "Mario", "Marth", "Mewtwo", "Ness", "Peach", "Pikachu",
+  "Ice Climbers", "Jigglypuff", "Samus", "Yoshi", "Zelda", "Sheik", "Falco",
+  "Young Link", "Dr. Mario", "Roy", "Pichu", "Ganondorf",
+];
 
 const CHAR_COLORS: Record<string, string> = {
   Fox:              "#e8804a",
@@ -33,85 +50,165 @@ const CHAR_COLORS: Record<string, string> = {
   Ganondorf:        "#8b4513",
 };
 
-const STAGES = [
-  "Battlefield",
-  "Final Destination",
-  "Dream Land N64",
-  "Fountain of Dreams",
-  "Yoshi's Story",
-  "Pokémon Stadium",
-];
-
-interface SlpFile {
-  id: number;
-  filename: string;
-  date: string;
-  time: string;
-  myChar: string;
-  oppChar: string;
-  stage: string;
-  result: "W" | "L";
-  duration: string;
-  stocks: number;
-  oppStocks: number;
+function characterName(characterId: number | null) {
+  if (characterId === null) {
+    return "Unknown";
+  }
+  return CHARACTER_NAMES[characterId] ?? "Unknown";
 }
 
-const SLP_FILES: SlpFile[] = [
-  { id: 1,  filename: "Game_20260704T193201.slp", date: "Jul 4, 2026",  time: "7:32 PM",  myChar: "Fox",            oppChar: "Falco",           stage: "Battlefield",        result: "W", duration: "5:42", stocks: 2, oppStocks: 0 },
-  { id: 2,  filename: "Game_20260704T201845.slp", date: "Jul 4, 2026",  time: "8:18 PM",  myChar: "Fox",            oppChar: "Marth",           stage: "Final Destination",  result: "L", duration: "7:11", stocks: 0, oppStocks: 1 },
-  { id: 3,  filename: "Game_20260703T154402.slp", date: "Jul 3, 2026",  time: "3:44 PM",  myChar: "Fox",            oppChar: "Sheik",           stage: "Yoshi's Story",      result: "W", duration: "4:58", stocks: 3, oppStocks: 0 },
-  { id: 4,  filename: "Game_20260703T160032.slp", date: "Jul 3, 2026",  time: "4:00 PM",  myChar: "Fox",            oppChar: "Sheik",           stage: "Dream Land N64",     result: "W", duration: "6:33", stocks: 1, oppStocks: 0 },
-  { id: 5,  filename: "Game_20260702T213315.slp", date: "Jul 2, 2026",  time: "9:33 PM",  myChar: "Fox",            oppChar: "Jigglypuff",      stage: "Fountain of Dreams", result: "L", duration: "8:00", stocks: 0, oppStocks: 2 },
-  { id: 6,  filename: "Game_20260702T220148.slp", date: "Jul 2, 2026",  time: "10:01 PM", myChar: "Fox",            oppChar: "Jigglypuff",      stage: "Battlefield",        result: "W", duration: "6:22", stocks: 2, oppStocks: 0 },
-  { id: 7,  filename: "Game_20260701T181120.slp", date: "Jul 1, 2026",  time: "6:11 PM",  myChar: "Falco",          oppChar: "Fox",             stage: "Final Destination",  result: "W", duration: "5:14", stocks: 3, oppStocks: 0 },
-  { id: 8,  filename: "Game_20260701T183044.slp", date: "Jul 1, 2026",  time: "6:30 PM",  myChar: "Falco",          oppChar: "Marth",           stage: "Pokémon Stadium",    result: "L", duration: "7:45", stocks: 0, oppStocks: 1 },
-  { id: 9,  filename: "Game_20260630T140055.slp", date: "Jun 30, 2026", time: "2:00 PM",  myChar: "Fox",            oppChar: "Captain Falcon",  stage: "Yoshi's Story",      result: "W", duration: "3:58", stocks: 3, oppStocks: 0 },
-  { id: 10, filename: "Game_20260630T142210.slp", date: "Jun 30, 2026", time: "2:22 PM",  myChar: "Fox",            oppChar: "Pikachu",         stage: "Fountain of Dreams", result: "W", duration: "5:07", stocks: 2, oppStocks: 0 },
-  { id: 11, filename: "Game_20260629T192530.slp", date: "Jun 29, 2026", time: "7:25 PM",  myChar: "Fox",            oppChar: "Peach",           stage: "Battlefield",        result: "L", duration: "8:00", stocks: 0, oppStocks: 1 },
-  { id: 12, filename: "Game_20260629T195811.slp", date: "Jun 29, 2026", time: "7:58 PM",  myChar: "Fox",            oppChar: "Samus",           stage: "Dream Land N64",     result: "W", duration: "6:40", stocks: 2, oppStocks: 0 },
-  { id: 13, filename: "Game_20260628T203344.slp", date: "Jun 28, 2026", time: "8:33 PM",  myChar: "Marth",          oppChar: "Falco",           stage: "Yoshi's Story",      result: "W", duration: "4:29", stocks: 3, oppStocks: 0 },
-  { id: 14, filename: "Game_20260628T210019.slp", date: "Jun 28, 2026", time: "9:00 PM",  myChar: "Marth",          oppChar: "Fox",             stage: "Final Destination",  result: "L", duration: "7:01", stocks: 0, oppStocks: 2 },
-  { id: 15, filename: "Game_20260627T155542.slp", date: "Jun 27, 2026", time: "3:55 PM",  myChar: "Fox",            oppChar: "Ice Climbers",    stage: "Fountain of Dreams", result: "W", duration: "5:55", stocks: 2, oppStocks: 0 },
-];
+function stageName(stageId: number | null) {
+  if (stageId === null) {
+    return "Unknown stage";
+  }
+  return stagesById[stageId]?.name ?? `Stage ${stageId}`;
+}
 
-// Mock per-game stats that appear when a replay is loaded
-const GAME_STATS: Record<number, { p1: Record<string, string>; p2: Record<string, string> }> = {
-  1: { p1: { "Damage Dealt": "312%", "Openings": "14", "Conversion": "64%", "L-Cancels": "91%", "Avg Combo": "18%", "Neutral Wins": "9" }, p2: { "Damage Dealt": "198%", "Openings": "11", "Conversion": "45%", "L-Cancels": "78%", "Avg Combo": "12%", "Neutral Wins": "6" } },
-  2: { p1: { "Damage Dealt": "401%", "Openings": "17", "Conversion": "53%", "L-Cancels": "88%", "Avg Combo": "22%", "Neutral Wins": "8" }, p2: { "Damage Dealt": "450%", "Openings": "15", "Conversion": "73%", "L-Cancels": "95%", "Avg Combo": "28%", "Neutral Wins": "11" } },
-};
+function formatClock(frameCount: number) {
+  const totalSeconds = Math.floor(frameCount / FRAMES_PER_SECOND);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+}
 
-const FALLBACK_STATS = { p1: { "Damage Dealt": "—", "Openings": "—", "Conversion": "—", "L-Cancels": "—", "Avg Combo": "—", "Neutral Wins": "—" }, p2: { "Damage Dealt": "—", "Openings": "—", "Conversion": "—", "L-Cancels": "—", "Avg Combo": "—", "Neutral Wins": "—" } };
+function replayDate(summary: ReplaySummary) {
+  return new Date(summary.playedAt ?? summary.uploadedAt);
+}
 
-// ─── Stage color palettes ──────────────────────────────────────────────────────
-const STAGE_COLORS: Record<string, { bg: string; accent: string }> = {
-  "Battlefield":        { bg: "#1a2744", accent: "#3d6fcc" },
-  "Final Destination":  { bg: "#1a1a3a", accent: "#6644cc" },
-  "Dream Land N64":     { bg: "#1a2e1a", accent: "#44aa55" },
-  "Fountain of Dreams": { bg: "#2a1a2a", accent: "#bb55cc" },
-  "Yoshi's Story":      { bg: "#2a2a14", accent: "#aacc33" },
-  "Pokémon Stadium":    { bg: "#2a1a14", accent: "#cc6633" },
-};
+function formatDate(summary: ReplaySummary) {
+  return replayDate(summary).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+function formatTime(summary: ReplaySummary) {
+  return replayDate(summary).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+}
+
+function formatRatio(value: number | null | undefined, decimals: number) {
+  if (value === null || value === undefined) {
+    return "—";
+  }
+  return value.toFixed(decimals);
+}
+
+// Builds the stat rows for the panel from Slippi's overall stats
+function buildStatRows(p1: PlayerOverallStats | undefined, p2: PlayerOverallStats | undefined) {
+  return [
+    { label: "Damage Dealt", p1: p1 ? `${Math.round(p1.totalDamage)}%` : "—", p2: p2 ? `${Math.round(p2.totalDamage)}%` : "—" },
+    { label: "Kills", p1: p1 ? `${p1.killCount}` : "—", p2: p2 ? `${p2.killCount}` : "—" },
+    { label: "Neutral Wins", p1: p1 ? `${p1.neutralWinRatio.count}` : "—", p2: p2 ? `${p2.neutralWinRatio.count}` : "—" },
+    { label: "Conversions", p1: p1 ? `${p1.conversionCount}` : "—", p2: p2 ? `${p2.conversionCount}` : "—" },
+    { label: "Openings / Kill", p1: formatRatio(p1?.openingsPerKill.ratio, 1), p2: formatRatio(p2?.openingsPerKill.ratio, 1) },
+    { label: "Damage / Opening", p1: formatRatio(p1?.damagePerOpening.ratio, 1), p2: formatRatio(p2?.damagePerOpening.ratio, 1) },
+  ];
+}
+
+function findStats(stats: PlayerOverallStats[], player: ReplayPlayerSettings | undefined) {
+  if (!player) {
+    return undefined;
+  }
+  return stats.find(function (entry) {
+    return entry.playerIndex === player.playerIndex;
+  });
+}
+
+function stocksAtEnd(frames: ResolvedFrame[], slot: number) {
+  if (frames.length === 0) {
+    return 0;
+  }
+  return frames[frames.length - 1].players[slot]?.stocksRemaining ?? 0;
+}
 
 // ─── Component ────────────────────────────────────────────────────────────────
 export function GameViewer({ onBack }: { onBack: () => void }) {
-  const [selectedFile, setSelectedFile] = useState<SlpFile | null>(null);
+  const [selectedReplayId, setSelectedReplayId] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [query, setQuery] = useState("");
+  const [frameIndex, setFrameIndex] = useState(0);
 
-  const filtered = SLP_FILES.filter((f) => {
+  const { data: replayList, isLoading: listLoading } = useReplays();
+  const replays = replayList ?? [];
+  const selectedSummary = replays.find(function (r) {
+    return r.id === selectedReplayId;
+  });
+
+  const { data: replay, isLoading } = useReplayFrames(selectedReplayId);
+  const frames = replay?.frames ?? [];
+  const hasFrames = frames.length > 0;
+
+  useEffect(function () {
+    if (!playing || frames.length === 0) {
+      return;
+    }
+    let animationId = 0;
+    let lastTime: number | null = null;
+    let leftover = 0; // milliseconds not yet turned into a whole game frame
+    const msPerFrame = 1000 / FRAMES_PER_SECOND;
+
+    // requestAnimationFrame runs at the monitor's refresh rate (60, 120, 144Hz...),
+    // so advance by elapsed time instead of one frame per tick. Melee is 60 fps.
+    function step(now: number) {
+      if (lastTime !== null) {
+        leftover += now - lastTime;
+        const framesToAdvance = Math.floor(leftover / msPerFrame);
+        if (framesToAdvance > 0) {
+          leftover -= framesToAdvance * msPerFrame;
+          setFrameIndex(function (current) {
+            return (current + framesToAdvance) % frames.length;
+          });
+        }
+      }
+      lastTime = now;
+      animationId = requestAnimationFrame(step);
+    }
+
+    animationId = requestAnimationFrame(step);
+    return function () {
+      cancelAnimationFrame(animationId);
+    };
+  }, [playing, frames.length]);
+
+  function selectReplay(id: string) {
+    setSelectedReplayId(id);
+    setPlaying(false);
+    setFrameIndex(0);
+  }
+
+  function togglePlaying() {
+    if (hasFrames) {
+      setPlaying(!playing);
+    }
+  }
+
+  function skipBack() {
+    setFrameIndex(Math.max(0, frameIndex - SKIP_FRAMES));
+  }
+
+  function skipForward() {
+    setFrameIndex(Math.min(frames.length - 1, frameIndex + SKIP_FRAMES));
+  }
+
+  function matchesSearch(summary: ReplaySummary) {
     const q = query.toLowerCase();
     return (
       q === "" ||
-      f.myChar.toLowerCase().includes(q) ||
-      f.oppChar.toLowerCase().includes(q) ||
-      f.stage.toLowerCase().includes(q) ||
-      f.date.toLowerCase().includes(q)
+      stageName(summary.stageId).toLowerCase().includes(q) ||
+      formatDate(summary).toLowerCase().includes(q)
     );
-  });
+  }
 
-  const stats = selectedFile ? (GAME_STATS[selectedFile.id] ?? FALLBACK_STATS) : null;
-  const stageTheme = selectedFile ? (STAGE_COLORS[selectedFile.stage] ?? STAGE_COLORS["Battlefield"]) : null;
+  const filtered = replays.filter(matchesSearch);
+
+  const p1Settings = replay?.settings.players[0];
+  const p2Settings = replay?.settings.players[1];
+  const p1Name = characterName(p1Settings?.characterId ?? null);
+  const p2Name = characterName(p2Settings?.characterId ?? null);
+  const p1Color = CHAR_COLORS[p1Name] ?? "#ef4444";
+  const p2Color = CHAR_COLORS[p2Name] ?? "#3b82f6";
+  const statRows = replay
+    ? buildStatRows(findStats(replay.stats, p1Settings), findStats(replay.stats, p2Settings))
+    : [];
+  const progressPct = hasFrames ? (frameIndex / (frames.length - 1)) * 100 : 0;
 
   return (
     <div className="min-h-screen w-full bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950">
@@ -136,10 +233,12 @@ export function GameViewer({ onBack }: { onBack: () => void }) {
           <div className="flex items-center gap-2 min-w-0">
             <FolderOpen className="w-4 h-4 text-red-500 shrink-0" />
             <span className="text-white font-semibold text-sm truncate">Replay Viewer</span>
-            {selectedFile && (
+            {selectedSummary && (
               <>
                 <ChevronRight className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                <span className="text-slate-400 text-sm truncate">{selectedFile.filename}</span>
+                <span className="text-slate-400 text-sm truncate">
+                  {stageName(selectedSummary.stageId)} · {formatDate(selectedSummary)} {formatTime(selectedSummary)}
+                </span>
               </>
             )}
           </div>
@@ -149,7 +248,7 @@ export function GameViewer({ onBack }: { onBack: () => void }) {
       <main className="relative z-10 container mx-auto px-4 py-6">
         <div className="grid grid-cols-[320px_1fr] gap-6 items-start">
 
-          {/* ── SLP File Browser ── */}
+          {/* ── Replay Browser ── */}
           <aside className="space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-white font-semibold text-sm">Replays</h2>
@@ -162,19 +261,23 @@ export function GameViewer({ onBack }: { onBack: () => void }) {
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search character, stage…"
+                placeholder="Search stage or date…"
                 className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-9 pr-3 py-2 text-sm text-slate-300 placeholder:text-slate-600 focus:outline-none focus:border-slate-600"
               />
             </div>
 
-            {/* File list */}
+            {/* Replay list */}
             <div className="space-y-1.5 max-h-[calc(100vh-220px)] overflow-y-auto pr-0.5" style={{ scrollbarWidth: "none" }}>
-              {filtered.map((f) => (
-                <SlpCard
-                  key={f.id}
-                  file={f}
-                  selected={selectedFile?.id === f.id}
-                  onClick={() => { setSelectedFile(f); setPlaying(false); }}
+              {listLoading && <p className="text-slate-600 text-xs px-1">Loading replays...</p>}
+              {!listLoading && replays.length === 0 && (
+                <p className="text-slate-600 text-xs px-1">No processed replays yet. Upload a .slp file from the Dashboard.</p>
+              )}
+              {filtered.map((r) => (
+                <ReplayCard
+                  key={r.id}
+                  replay={r}
+                  selected={selectedReplayId === r.id}
+                  onClick={() => selectReplay(r.id)}
                 />
               ))}
             </div>
@@ -188,77 +291,39 @@ export function GameViewer({ onBack }: { onBack: () => void }) {
 
               {/* Player screen */}
               <div className="relative w-full bg-black" style={{ aspectRatio: "16/9" }}>
-                {selectedFile ? (
-                  <div
-                    className="w-full h-full flex flex-col items-center justify-center gap-4"
-                    style={{ background: `radial-gradient(ellipse at center, ${stageTheme!.bg}dd 0%, #050508 70%)` }}
-                  >
-                    {/* Stage ambience stripe */}
-                    <div className="absolute inset-x-0 bottom-0 h-24 opacity-20"
-                      style={{ background: `linear-gradient(to top, ${stageTheme!.accent}60, transparent)` }}
-                    />
-
-                    {/* Matchup display */}
-                    <div className="flex items-center gap-6 z-10">
-                      <CharBadge char={selectedFile.myChar} size="lg" />
-                      <div className="text-center">
-                        <div className="text-slate-600 text-xs font-semibold tracking-widest uppercase mb-1">vs</div>
-                        <div className="text-slate-500 text-xs">{selectedFile.stage}</div>
-                        <div className="text-slate-600 text-xs mt-0.5">{selectedFile.date}</div>
-                      </div>
-                      <CharBadge char={selectedFile.oppChar} size="lg" />
-                    </div>
-
-                    {/* Result pill */}
-                    <div className={`z-10 px-4 py-1.5 rounded-full text-xs font-bold tracking-widest ${
-                      selectedFile.result === "W"
-                        ? "bg-green-900/60 border border-green-700/50 text-green-400"
-                        : "bg-red-900/60 border border-red-700/50 text-red-400"
-                    }`}>
-                      {selectedFile.result === "W" ? "WIN" : "LOSS"} · {selectedFile.duration}
-                    </div>
-
-                    {/* Play hint */}
-                    <button
-                      onClick={() => setPlaying(p => !p)}
-                      className="z-10 w-14 h-14 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 flex items-center justify-center transition-colors mt-1"
-                    >
-                      {playing
-                        ? <Pause className="w-6 h-6 text-white" />
-                        : <Play className="w-6 h-6 text-white ml-0.5" />}
-                    </button>
-                  </div>
+                {hasFrames ? (
+                  <ReplayCanvas frames={frames} frameIndex={frameIndex} stageId={replay?.settings.stageId ?? null} />
                 ) : (
-                  /* Empty state */
                   <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-slate-950">
                     <FolderOpen className="w-10 h-10 text-slate-700" />
-                    <p className="text-slate-600 text-sm">Select a replay to load</p>
+                    <p className="text-slate-600 text-sm">
+                      {isLoading ? "Loading replay..." : "Select a replay to load"}
+                    </p>
                   </div>
                 )}
               </div>
 
               {/* Controls bar */}
               <div className="bg-slate-950 border-t border-slate-800/60 px-4 py-3 space-y-2.5">
-                {/* Scrubber */}
-                <div className="relative w-full h-1 bg-slate-800 rounded-full cursor-pointer group">
-                  <div className="h-full bg-red-600 rounded-full w-0 group-hover:bg-red-500 transition-colors" />
-                  <div className="absolute left-0 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-red-600 opacity-0 group-hover:opacity-100 transition-opacity" />
+                {/* Progress */}
+                <div className="relative w-full h-1 bg-slate-800 rounded-full">
+                  <div className="h-full bg-red-600 rounded-full" style={{ width: `${progressPct}%` }} />
                 </div>
 
                 {/* Controls */}
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <button className="text-slate-600 hover:text-white transition-colors" disabled={!selectedFile}>
+                    <button onClick={skipBack} className="text-slate-600 hover:text-white transition-colors disabled:text-slate-800" disabled={!hasFrames}>
                       <SkipBack className="w-4 h-4" />
                     </button>
                     <button
-                      onClick={() => { if (selectedFile) setPlaying(p => !p); }}
-                      disabled={!selectedFile}
+                      onClick={togglePlaying}
+                      disabled={!hasFrames}
                       className="text-white hover:text-red-400 transition-colors disabled:text-slate-700"
                     >
                       {playing ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
                     </button>
-                    <button className="text-slate-600 hover:text-white transition-colors" disabled={!selectedFile}>
+                    <button onClick={skipForward} className="text-slate-600 hover:text-white transition-colors disabled:text-slate-800" disabled={!hasFrames}>
                       <SkipForward className="w-4 h-4" />
                     </button>
 
@@ -275,7 +340,7 @@ export function GameViewer({ onBack }: { onBack: () => void }) {
                     </div>
 
                     <span className="text-slate-600 text-xs font-mono">
-                      0:00 / {selectedFile?.duration ?? "—:——"}
+                      {hasFrames ? `${formatClock(frameIndex)} / ${formatClock(frames.length)}` : "0:00 / —:——"}
                     </span>
                   </div>
 
@@ -287,62 +352,42 @@ export function GameViewer({ onBack }: { onBack: () => void }) {
             </div>
 
             {/* ── Stats Panel ── */}
-            {selectedFile && stats ? (
+            {replay ? (
               <div className="rounded-xl border border-slate-800 bg-slate-900/60 overflow-hidden">
                 {/* Header row */}
                 <div className="grid grid-cols-[1fr_auto_1fr] border-b border-slate-800">
-                  <div className="flex items-center gap-3 px-5 py-4">
-                    <CharBadge char={selectedFile.myChar} size="sm" />
-                    <div>
-                      <div className="text-white font-semibold text-sm">{selectedFile.myChar}</div>
-                      <div className="flex items-center gap-1.5 mt-0.5">
-                        {"●".repeat(selectedFile.stocks).split("").map((_, i) => (
-                          <span key={i} className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: CHAR_COLORS[selectedFile.myChar] ?? "#888" }} />
-                        ))}
-                        {"○".repeat(4 - selectedFile.stocks).split("").map((_, i) => (
-                          <span key={i} className="w-2 h-2 rounded-full inline-block bg-slate-700" />
-                        ))}
-                      </div>
-                    </div>
-                  </div>
+                  <PlayerHeader
+                    character={p1Name}
+                    displayName={p1Settings?.displayName ?? ""}
+                    color={p1Color}
+                    stocks={stocksAtEnd(frames, 0)}
+                    alignRight={false}
+                  />
 
                   <div className="flex flex-col items-center justify-center px-4 border-x border-slate-800">
-                    <span className={`text-xs font-bold tracking-widest px-2 py-0.5 rounded ${
-                      selectedFile.result === "W"
-                        ? "text-green-400 bg-green-900/30"
-                        : "text-red-400 bg-red-900/30"
-                    }`}>
-                      {selectedFile.result === "W" ? "WIN" : "LOSS"}
-                    </span>
-                    <span className="text-slate-600 text-xs mt-1">{selectedFile.stage}</span>
+                    <span className="text-slate-500 text-xs font-bold tracking-widest">VS</span>
+                    <span className="text-slate-600 text-xs mt-1">{stageName(replay.settings.stageId)}</span>
                   </div>
 
-                  <div className="flex items-center gap-3 px-5 py-4 flex-row-reverse">
-                    <CharBadge char={selectedFile.oppChar} size="sm" />
-                    <div className="text-right">
-                      <div className="text-white font-semibold text-sm">{selectedFile.oppChar}</div>
-                      <div className="flex items-center gap-1.5 justify-end mt-0.5">
-                        {"●".repeat(selectedFile.oppStocks).split("").map((_, i) => (
-                          <span key={i} className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: CHAR_COLORS[selectedFile.oppChar] ?? "#888" }} />
-                        ))}
-                        {"○".repeat(4 - selectedFile.oppStocks).split("").map((_, i) => (
-                          <span key={i} className="w-2 h-2 rounded-full inline-block bg-slate-700" />
-                        ))}
-                      </div>
-                    </div>
-                  </div>
+                  <PlayerHeader
+                    character={p2Name}
+                    displayName={p2Settings?.displayName ?? ""}
+                    color={p2Color}
+                    stocks={stocksAtEnd(frames, 1)}
+                    alignRight={true}
+                  />
                 </div>
 
                 {/* Stat rows */}
                 <div className="divide-y divide-slate-800/60">
-                  {Object.keys(stats.p1).map((label) => (
+                  {statRows.map((row) => (
                     <StatRow
-                      key={label}
-                      label={label}
-                      p1={stats.p1[label]}
-                      p2={stats.p2[label]}
-                      p1Color={CHAR_COLORS[selectedFile.myChar] ?? "#e8533a"}
-                      p2Color={CHAR_COLORS[selectedFile.oppChar] ?? "#4a8ef5"}
+                      key={row.label}
+                      label={row.label}
+                      p1={row.p1}
+                      p2={row.p2}
+                      p1Color={p1Color}
+                      p2Color={p2Color}
                     />
                   ))}
                 </div>
@@ -386,10 +431,33 @@ function CharBadge({ char, size }: { char: string; size: "sm" | "lg" }) {
   );
 }
 
-function SlpCard({ file, selected, onClick }: { file: SlpFile; selected: boolean; onClick: () => void }) {
-  const myColor = CHAR_COLORS[file.myChar] ?? "#888";
-  const oppColor = CHAR_COLORS[file.oppChar] ?? "#888";
+function PlayerHeader({
+  character, displayName, color, stocks, alignRight,
+}: {
+  character: string; displayName: string; color: string; stocks: number; alignRight: boolean;
+}) {
+  const filled = Math.max(0, Math.min(4, stocks));
 
+  return (
+    <div className={`flex items-center gap-3 px-5 py-4 ${alignRight ? "flex-row-reverse" : ""}`}>
+      <CharBadge char={character} size="sm" />
+      <div className={alignRight ? "text-right" : ""}>
+        <div className="text-white font-semibold text-sm">{character}</div>
+        {displayName && <div className="text-slate-500 text-xs">{displayName}</div>}
+        <div className={`flex items-center gap-1.5 mt-0.5 ${alignRight ? "justify-end" : ""}`}>
+          {Array.from({ length: filled }).map((_, i) => (
+            <span key={`f${i}`} className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: color }} />
+          ))}
+          {Array.from({ length: 4 - filled }).map((_, i) => (
+            <span key={`e${i}`} className="w-2 h-2 rounded-full inline-block bg-slate-700" />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ReplayCard({ replay, selected, onClick }: { replay: ReplaySummary; selected: boolean; onClick: () => void }) {
   return (
     <button
       onClick={onClick}
@@ -400,35 +468,17 @@ function SlpCard({ file, selected, onClick }: { file: SlpFile; selected: boolean
       }`}
     >
       <div className="flex items-center gap-2.5">
-        {/* Char badges */}
-        <div className="flex items-center gap-1 shrink-0">
-          <span
-            className="text-xs font-bold px-1.5 py-0.5 rounded"
-            style={{ color: myColor, backgroundColor: `${myColor}18` }}
-          >
-            {file.myChar.split(" ").map(w => w[0]).join("").slice(0, 2)}
-          </span>
-          <span className="text-slate-700 text-xs">vs</span>
-          <span
-            className="text-xs font-bold px-1.5 py-0.5 rounded"
-            style={{ color: oppColor, backgroundColor: `${oppColor}18` }}
-          >
-            {file.oppChar.split(" ").map(w => w[0]).join("").slice(0, 2)}
-          </span>
-        </div>
-
         {/* Stage + date */}
         <div className="flex-1 min-w-0">
-          <div className="text-slate-300 text-xs font-medium truncate">{file.stage}</div>
-          <div className="text-slate-600 text-xs">{file.date}</div>
+          <div className="text-slate-300 text-xs font-medium truncate">{stageName(replay.stageId)}</div>
+          <div className="text-slate-600 text-xs">{formatDate(replay)} · {formatTime(replay)}</div>
         </div>
 
-        {/* Result + duration */}
-        <div className="shrink-0 flex flex-col items-end gap-0.5">
-          <span className={`text-xs font-bold ${file.result === "W" ? "text-green-400" : "text-red-400"}`}>
-            {file.result}
+        {/* Duration */}
+        <div className="shrink-0">
+          <span className="text-slate-600 text-xs font-mono">
+            {replay.lastFrame !== null ? formatClock(replay.lastFrame) : "—"}
           </span>
-          <span className="text-slate-600 text-xs">{file.duration}</span>
         </div>
       </div>
     </button>
@@ -442,7 +492,7 @@ function StatRow({
 }) {
   const p1Num = parseFloat(p1.replace(/[^0-9.]/g, ""));
   const p2Num = parseFloat(p2.replace(/[^0-9.]/g, ""));
-  const hasNumbers = !isNaN(p1Num) && !isNaN(p2Num) && p1 !== "—";
+  const hasNumbers = !isNaN(p1Num) && !isNaN(p2Num) && p1Num + p2Num > 0;
   const p1Pct = hasNumbers ? (p1Num / (p1Num + p2Num)) * 100 : 50;
 
   return (

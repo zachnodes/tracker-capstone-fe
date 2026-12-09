@@ -1,12 +1,34 @@
 import { useState, useRef, useCallback } from "react";
 import { X, Upload, FileVideo, CheckCircle, AlertCircle, Trash2 } from "lucide-react";
 import { Button } from "./ui/button";
+import { useQueryClient } from "@tanstack/react-query";
+import { endpoints } from "../api/endpoints";
 
 interface QueuedFile {
   id: string;
   file: File;
   status: "pending" | "uploading" | "done" | "error";
   progress: number;
+  error?: string;
+}
+
+// Sends one .slp file to the API, which stores it in S3 and queues it for the parser
+async function uploadReplay(file: File) {
+  const formData = new FormData();
+  formData.append("File", file); // must match UploadReplayRequest.File in the API
+
+  const response = await fetch(endpoints.replayUpload, {
+    method: "POST",
+    body: formData, // no Content-Type header: the browser sets it, with the boundary
+    credentials: "include",
+  });
+
+  if (response.status === 401) {
+    throw new Error("Not logged in");
+  }
+  if (!response.ok) {
+    throw new Error(`Upload failed (${response.status})`);
+  }
 }
 
 interface Props {
@@ -18,7 +40,9 @@ export function UploadSlpModal({ open, onClose }: Props) {
   const [queue, setQueue] = useState<QueuedFile[]>([]);
   const [dragging, setDragging] = useState(false);
   const [rejectMsg, setRejectMsg] = useState("");
+  const [uploading, setUploading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const queryClient = useQueryClient();
 
   const addFiles = useCallback((files: FileList | File[]) => {
     setRejectMsg("");
@@ -80,34 +104,44 @@ export function UploadSlpModal({ open, onClose }: Props) {
     setQueue((prev) => prev.filter((f) => f.id !== id));
   };
 
-  const uploadAll = () => {
-    setQueue((prev) =>
-      prev.map((f) =>
-        f.status === "pending" ? { ...f, status: "uploading", progress: 0 } : f
-      )
-    );
+  function setStatus(id: string, status: QueuedFile["status"], error?: string) {
+    setQueue(function (prev) {
+      return prev.map(function (f) {
+        return f.id === id ? { ...f, status, error, progress: status === "done" ? 100 : f.progress } : f;
+      });
+    });
+  }
 
-    // Simulate staggered upload progress per file
-    setQueue((prev) =>
-      prev.map((f) => {
-        if (f.status !== "uploading") return f;
-        return f;
-      })
-    );
+  // Uploads the pending files one at a time, so each one shows its own result
+  async function uploadAll() {
+    const pending = queue.filter(function (f) {
+      return f.status === "pending";
+    });
+    if (pending.length === 0) return;
 
-    setQueue((prev) =>
-      prev.map((f) => {
-        if (f.status !== "uploading" && f.status !== "pending") return f;
-        // Simulate immediate completion for demo
-        return { ...f, status: "done", progress: 100 };
-      })
-    );
-  };
+    setUploading(true);
+    for (const item of pending) {
+      setStatus(item.id, "uploading");
+      try {
+        await uploadReplay(item.file);
+        setStatus(item.id, "done");
+      } catch (err) {
+        setStatus(item.id, "error", err instanceof Error ? err.message : "Upload failed");
+      }
+    }
+    setUploading(false);
+
+    // Refresh the replay list and analytics. New replays show up once the parser finishes.
+    queryClient.invalidateQueries({ queryKey: ["replays"] });
+    queryClient.invalidateQueries({ queryKey: ["analytics"] });
+  }
 
   const pendingCount = queue.filter((f) => f.status === "pending").length;
-  const allDone = queue.length > 0 && queue.every((f) => f.status === "done");
+  const failedCount = queue.filter((f) => f.status === "error").length;
+  const allDone = queue.length > 0 && !uploading && pendingCount === 0;
 
   const handleClose = () => {
+    if (uploading) return; // don't lose track of files mid-upload
     setQueue([]);
     setRejectMsg("");
     onClose();
@@ -201,8 +235,10 @@ export function UploadSlpModal({ open, onClose }: Props) {
 
                 <div className="flex-1 min-w-0">
                   <p className="text-slate-300 text-xs font-medium truncate">{item.file.name}</p>
-                  <p className="text-slate-600 text-xs">
-                    {(item.file.size / 1024).toFixed(0)} KB
+                  <p className={item.status === "error" ? "text-red-400 text-xs" : "text-slate-600 text-xs"}>
+                    {item.status === "error" && item.error
+                      ? item.error
+                      : `${(item.file.size / 1024).toFixed(0)} KB`}
                   </p>
                 </div>
 
@@ -233,6 +269,10 @@ export function UploadSlpModal({ open, onClose }: Props) {
           <span className="text-slate-600 text-xs">
             {queue.length === 0
               ? "No files selected"
+              : allDone
+              ? failedCount > 0
+                ? `${failedCount} failed. Replays that uploaded will appear once processed.`
+                : "Uploaded. Replays appear once processing finishes."
               : `${queue.length} file${queue.length !== 1 ? "s" : ""} queued`}
           </span>
 
@@ -241,6 +281,7 @@ export function UploadSlpModal({ open, onClose }: Props) {
               variant="ghost"
               size="sm"
               onClick={handleClose}
+              disabled={uploading}
               className="text-slate-400 hover:text-white hover:bg-slate-800"
             >
               {allDone ? "Done" : "Cancel"}
@@ -249,7 +290,7 @@ export function UploadSlpModal({ open, onClose }: Props) {
               <Button
                 size="sm"
                 onClick={uploadAll}
-                disabled={pendingCount === 0}
+                disabled={pendingCount === 0 || uploading}
                 className="bg-red-600 hover:bg-red-700 text-white disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Upload className="w-3.5 h-3.5 mr-1.5" />
