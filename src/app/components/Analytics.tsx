@@ -25,7 +25,9 @@ import {
   Zap,
   Calendar,
 } from "lucide-react";
+import { useState } from "react";
 import { useAnalytics } from "../hooks/useAnalytics";
+import { ProfileDialog } from "./ProfileDialog";
 import type { WinLossGroup } from "../hooks/useAnalytics";
 
 const CHARACTER_COLORS: Record<string, string> = {
@@ -68,6 +70,7 @@ interface AnalyticsProps {
 
 export function Analytics({ onBack }: AnalyticsProps) {
   const { data, isLoading, isError } = useAnalytics();
+  const [showProfile, setShowProfile] = useState(false);
 
   const weeklyPerformanceData = data ? data.byWeek.map(toWeekPoint) : [];
   const characterUsageData = data ? data.byCharacter.map(toCharacterSlice) : [];
@@ -129,6 +132,11 @@ export function Analytics({ onBack }: AnalyticsProps) {
           <Card className="border-slate-800 bg-slate-900/90 backdrop-blur-sm">
             <CardContent className="py-12 text-center">
               <p className="text-slate-400">{notice}</p>
+              {data && !data.hasConnectCode && (
+                <Button onClick={() => setShowProfile(true)} className="mt-4 bg-red-600 hover:bg-red-700 text-white">
+                  Set connect code
+                </Button>
+              )}
             </CardContent>
           </Card>
         ) : (
@@ -408,6 +416,7 @@ export function Analytics({ onBack }: AnalyticsProps) {
         </>
         )}
       </main>
+      <ProfileDialog open={showProfile} onClose={() => setShowProfile(false)} />
     </div>
   );
 }

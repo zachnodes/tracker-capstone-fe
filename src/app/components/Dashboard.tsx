@@ -30,29 +30,47 @@ import {
   GpsFixed as Target,
   PlayArrow as Play,
   Upload,
+  FormatListBulleted as MatchesIcon,
 } from '@mui/icons-material';
 import { useNavigate } from '@tanstack/react-router';
 import { useAuth } from '../hooks/useAuth';
-import { AddMatchForm, MatchFormData } from './AddMatchForm';
+import { AddMatchForm } from './AddMatchForm';
 import { Analytics } from './Analytics';
-import { ImportStartGGModal, ImportedMatch } from './ImportStartGGModal';
+import { ImportStartGGModal } from './ImportStartGGModal';
 import { GameViewer } from './GameViewer';
 import { UploadSlpModal } from './UploadSlpModal';
 import { useLogout } from '../hooks/useLogout';
-import { SetRecord, isWin, winPct, MatchSource } from '../types/sets';
+import { SetRecord, isWin, hasResult, formatScore, winPct, MatchSource } from '../types/sets';
 import { useSets } from '../hooks/useSets';
+import { useCurrentUser } from '../hooks/useCurrentUser';
+import { useAnalytics } from '../hooks/useAnalytics';
+import type { WinLossGroup } from '../hooks/useAnalytics';
+import { ProfileDialog } from './ProfileDialog';
 
-const stats = {
-  totalMatches: 127,
-  wins: 78,
-  losses: 49,
-  winRate: 61.4,
-  currentStreak: 2,
-  streakType: 'win' as const,
-  favoriteCharacter: 'Fox',
-  bestMatchup: 'Jigglypuff (75%)',
-  worstMatchup: 'Marth (45%)',
-};
+// Small label on each card saying where its numbers come from
+function SourceLabel({ source }: { source: 'sets' | 'replays' }) {
+  return (
+    <Typography
+      variant="caption"
+      sx={{
+        display: 'inline-block',
+        mb: 1,
+        px: 1,
+        py: 0.25,
+        borderRadius: 1,
+        bgcolor: source === 'sets' ? 'rgba(59,130,246,0.12)' : 'rgba(168,85,247,0.12)',
+        color: source === 'sets' ? '#93c5fd' : '#d8b4fe',
+      }}
+    >
+      {source === 'sets' ? 'From your sets' : 'From your replays'}
+    </Typography>
+  );
+}
+
+// Highest win rate first; on a tie, the matchup with more games
+function bestFirst(a: WinLossGroup, b: WinLossGroup) {
+  return b.winRate - a.winRate || b.games - a.games;
+}
 
 const cardSx = {
   border: '1px solid #1e293b',
@@ -60,6 +78,7 @@ const cardSx = {
   backdropFilter: 'blur(8px)',
 };
 
+// Expects only sets with a result, newest first
 function getStreak(sorted: SetRecord[]) {
   if (sorted.length === 0) {
     return 0;
@@ -82,30 +101,53 @@ export function Dashboard() {
   
   const logoutMutation = useLogout();
   const navigate = useNavigate();
+  const { data: currentUser } = useCurrentUser();
+  const isAdmin = currentUser?.role === 'Admin';
+  const [showProfile, setShowProfile] = useState(false);
+
+  // Main character and matchups come from replay analytics
+  const { data: analytics } = useAnalytics();
+  const hasReplayStats = !!analytics && analytics.gamesAnalyzed > 0;
+  const mainCharacter = hasReplayStats && analytics.byCharacter.length > 0 ? analytics.byCharacter[0] : null;
+  const matchups = hasReplayStats ? [...analytics.byOpponentCharacter].sort(bestFirst) : [];
+  const hasMatchups = matchups.length >= 2; // best and worst need to be different characters
+  const bestMatchup = hasMatchups ? matchups[0] : null;
+  const worstMatchup = hasMatchups ? matchups[matchups.length - 1] : null;
+  const replayHint = !analytics
+    ? 'Loading replay stats...'
+    : !analytics.hasConnectCode
+    ? 'Set your connect code to see this'
+    : hasReplayStats
+    ? 'Upload more replays vs different characters to see this'
+    : 'Upload replays to see this';
 
   const { data: sets } = useSets();
   const matches: SetRecord[] = sets ?? [];
   const sortedMatches = [...matches].sort(newestFirst);
-  const totalSets = matches.length;
-  const wins = matches.filter(isWin).length;
-  const losses = totalSets - wins;
-  const winRate = winPct(totalSets, wins);
+  const totalSets = matches.length; // every set, friendlies included
+  const decidedMatches = sortedMatches.filter(hasResult); // win rate and streak skip sets with no result
+  const wins = decidedMatches.filter(isWin).length;
+  const losses = decidedMatches.length - wins;
+  const winRate = winPct(decidedMatches.length, wins);
   const recentMatches = sortedMatches.slice(0, 5);
 
-  const currentStreak = getStreak(sortedMatches);
-  const streakIsWin = sortedMatches.length > 0 && sortedMatches[0].result === 'Win';
+  const hasSets = decidedMatches.length > 0;
+  const currentStreak = getStreak(decidedMatches);
+  const streakIsWin = decidedMatches.length > 0 && decidedMatches[0].result === 'Win';
   const [showAddMatch, setShowAddMatch] = useState(false);
-  const [, setNewMatch] = useState<MatchFormData | null>(null);
   const [showAnalytics, setShowAnalytics] = useState(false);
   const [showGameViewer, setShowGameViewer] = useState(false);
   const [showUploadSlp, setShowUploadSlp] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
-  const [, setImportedMatches] = useState<ImportedMatch[]>([]);
 
   const handleLogout = () => {
     logoutMutation.mutate();
     navigate({ to: '/login' });
   };
+
+  function handleOpenAdmin() {
+    navigate({ to: '/admin' });
+  }
 
   function handleViewMatches() {
     navigate({ to: '/matches' });
@@ -153,18 +195,34 @@ export function Dashboard() {
             </Box>
 
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-              <Button
-                onClick={handleViewMatches}
-                className="hidden text-slate-300 hover:bg-slate-800 hover:text-red-400 md:flex"
+              {isAdmin && (
+                <Button
+                  onClick={handleOpenAdmin}
+                  size="small"
+                  sx={{ color: '#f87171', border: '1px solid rgba(239,68,68,0.4)', '&:hover': { bgcolor: 'rgba(239,68,68,0.1)' } }}
+                >
+                  Admin
+                </Button>
+              )}
+              <Box
+                component="button"
+                type="button"
+                onClick={() => setShowProfile(true)}
+                aria-label="Open profile and connect code settings"
+                sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 1, bgcolor: '#1e293b', borderRadius: 2, border: '1px solid transparent', cursor: 'pointer', '&:hover': { borderColor: '#334155' } }}
               >
-                
-                Matches
-              </Button>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 1, bgcolor: '#1e293b', borderRadius: 2 }}>
                 <User sx={{ width: 18, height: 18, color: '#94a3b8' }} />
-                <Typography variant="body2" sx={{ color: 'white', fontWeight: 500 }}>
-                  Player1
-                </Typography>
+                <Box sx={{ textAlign: 'left' }}>
+                  <Typography variant="body2" sx={{ color: 'white', fontWeight: 500, lineHeight: 1.2 }}>
+                    {currentUser?.email ?? ''}
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: currentUser?.connectCode ? '#94a3b8' : '#f87171', lineHeight: 1.2 }}>
+                    {currentUser?.connectCode ?? 'Set connect code'}
+                  </Typography>
+                </Box>
+                {isAdmin && (
+                  <Chip label="Admin" size="small" sx={{ height: 20, fontSize: 11, bgcolor: '#7f1d1d', color: '#fecaca' }} />
+                )}
               </Box>
               <Button
                 onClick={handleLogout}
@@ -186,6 +244,7 @@ export function Dashboard() {
           <Card sx={cardSx}>
             <CardContent>
               <Typography variant="body2" sx={{ color: '#94a3b8' }}>Total Matches</Typography>
+              <SourceLabel source="sets" />
               <Typography variant="h4" sx={{ color: 'white', mb: 1 }}>{totalSets}</Typography>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: '#94a3b8' }}>
                 <Calendar sx={{ width: 16, height: 16 }} />
@@ -197,7 +256,8 @@ export function Dashboard() {
           <Card sx={cardSx}>
             <CardContent>
               <Typography variant="body2" sx={{ color: '#94a3b8' }}>Win Rate</Typography>
-              <Typography variant="h4" sx={{ color: 'white', mb: 1 }}>{winRate}%</Typography>
+              <SourceLabel source="sets" />
+              <Typography variant="h4" sx={{ color: 'white', mb: 1 }}>{hasSets ? `${winRate}%` : '—'}</Typography>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: '#94a3b8' }}>
                 <TrendingUp sx={{ width: 16, height: 16 }} />
                 <Typography variant="body2">{wins} Wins - {losses} Losses</Typography>
@@ -208,26 +268,39 @@ export function Dashboard() {
           <Card sx={cardSx}>
             <CardContent>
               <Typography variant="body2" sx={{ color: '#94a3b8' }}>Current Streak</Typography>
-              <Typography variant="h4" sx={{ color: 'white', mb: 1 }}>
-                {currentStreak}
-                <Typography component="span" variant="h6" sx={{ ml: 0.5 }}>
-                  {streakIsWin ? 'W' : 'L'}
-                </Typography>
-              </Typography>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: stats.streakType === 'win' ? '#4ade80' : '#f87171' }}>
-                {streakIsWin ? <TrendingUp sx={{ width: 16, height: 16 }} /> : <TrendingDown sx={{ width: 16, height: 16 }} />}
-                <Typography variant="body2">{streakIsWin ? 'On fire!' : 'Keep grinding'}</Typography>
-              </Box>
+              <SourceLabel source="sets" />
+              {hasSets ? (
+                <>
+                  <Typography variant="h4" sx={{ color: 'white', mb: 1 }}>
+                    {currentStreak}
+                    <Typography component="span" variant="h6" sx={{ ml: 0.5 }}>
+                      {streakIsWin ? 'W' : 'L'}
+                    </Typography>
+                  </Typography>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: streakIsWin ? '#4ade80' : '#f87171' }}>
+                    {streakIsWin ? <TrendingUp sx={{ width: 16, height: 16 }} /> : <TrendingDown sx={{ width: 16, height: 16 }} />}
+                    <Typography variant="body2">{streakIsWin ? 'On fire!' : 'Keep grinding'}</Typography>
+                  </Box>
+                </>
+              ) : (
+                <>
+                  <Typography variant="h4" sx={{ color: 'white', mb: 1 }}>—</Typography>
+                  <Typography variant="body2" sx={{ color: '#94a3b8' }}>Add or import sets to see this</Typography>
+                </>
+              )}
             </CardContent>
           </Card>
 
           <Card sx={cardSx}>
             <CardContent>
               <Typography variant="body2" sx={{ color: '#94a3b8' }}>Main Character</Typography>
-              <Typography variant="h4" sx={{ color: 'white', mb: 1 }}>{stats.favoriteCharacter}</Typography>
+              <SourceLabel source="replays" />
+              <Typography variant="h4" sx={{ color: 'white', mb: 1 }}>{mainCharacter ? mainCharacter.name : '—'}</Typography>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: '#94a3b8' }}>
                 <Target sx={{ width: 16, height: 16 }} />
-                <Typography variant="body2">Most played</Typography>
+                <Typography variant="body2">
+                  {mainCharacter ? `Most played (${mainCharacter.games} game${mainCharacter.games !== 1 ? 's' : ''})` : replayHint}
+                </Typography>
               </Box>
             </CardContent>
           </Card>
@@ -240,6 +313,9 @@ export function Dashboard() {
           </Button>
           <Button variant="outlined" startIcon={<Download />} onClick={() => setShowImportModal(true)} sx={{ borderColor: '#334155', bgcolor: '#1e293b', color: 'white', '&:hover': { bgcolor: '#334155', borderColor: '#334155' } }}>
             Import from start.gg
+          </Button>
+          <Button variant="outlined" startIcon={<MatchesIcon />} onClick={handleViewMatches} sx={{ borderColor: '#334155', bgcolor: '#1e293b', color: 'white', '&:hover': { bgcolor: '#334155', borderColor: '#334155' } }}>
+            Matches
           </Button>
           <Button variant="outlined" startIcon={<BarChart3 />} onClick={() => setShowAnalytics(true)} sx={{ borderColor: '#334155', bgcolor: '#1e293b', color: 'white', '&:hover': { bgcolor: '#334155', borderColor: '#334155' } }}>
             View Analytics
@@ -260,10 +336,20 @@ export function Dashboard() {
                 <TrendingUp sx={{ width: 20, height: 20, color: '#22c55e' }} />
                 <Typography variant="h6" sx={{ color: 'white' }}>Best Matchup</Typography>
               </Box>
-              <Typography variant="body2" sx={{ color: '#94a3b8', mb: 2 }}>Your strongest opponent character</Typography>
-              <Typography variant="h5" sx={{ color: 'white', fontWeight: 'bold' }}>vs {stats.bestMatchup.split(' ')[0]}</Typography>
-              <Typography variant="h6" sx={{ color: '#4ade80' }}>{stats.bestMatchup.split(' ')[1]}</Typography>
-              <Typography variant="body2" sx={{ color: '#94a3b8', mt: 1 }}>Keep capitalizing on this advantage</Typography>
+              <Typography variant="body2" sx={{ color: '#94a3b8', mb: 1 }}>Your strongest opponent character</Typography>
+              <SourceLabel source="replays" />
+              {bestMatchup ? (
+                <>
+                  <Typography variant="h5" sx={{ color: 'white', fontWeight: 'bold' }}>vs {bestMatchup.name}</Typography>
+                  <Typography variant="h6" sx={{ color: '#4ade80' }}>{bestMatchup.winRate}% ({bestMatchup.wins}W - {bestMatchup.losses}L)</Typography>
+                  <Typography variant="body2" sx={{ color: '#94a3b8', mt: 1 }}>Keep capitalizing on this advantage</Typography>
+                </>
+              ) : (
+                <>
+                  <Typography variant="h5" sx={{ color: 'white', fontWeight: 'bold' }}>—</Typography>
+                  <Typography variant="body2" sx={{ color: '#94a3b8', mt: 1 }}>{replayHint}</Typography>
+                </>
+              )}
             </CardContent>
           </Card>
 
@@ -273,10 +359,20 @@ export function Dashboard() {
                 <TrendingDown sx={{ width: 20, height: 20, color: '#ef4444' }} />
                 <Typography variant="h6" sx={{ color: 'white' }}>Needs Work</Typography>
               </Box>
-              <Typography variant="body2" sx={{ color: '#94a3b8', mb: 2 }}>Focus area for improvement</Typography>
-              <Typography variant="h5" sx={{ color: 'white', fontWeight: 'bold' }}>vs {stats.worstMatchup.split(' ')[0]}</Typography>
-              <Typography variant="h6" sx={{ color: '#f87171' }}>{stats.worstMatchup.split(' ')[1]}</Typography>
-              <Typography variant="body2" sx={{ color: '#94a3b8', mt: 1 }}>Practice this matchup to improve</Typography>
+              <Typography variant="body2" sx={{ color: '#94a3b8', mb: 1 }}>Focus area for improvement</Typography>
+              <SourceLabel source="replays" />
+              {worstMatchup ? (
+                <>
+                  <Typography variant="h5" sx={{ color: 'white', fontWeight: 'bold' }}>vs {worstMatchup.name}</Typography>
+                  <Typography variant="h6" sx={{ color: '#f87171' }}>{worstMatchup.winRate}% ({worstMatchup.wins}W - {worstMatchup.losses}L)</Typography>
+                  <Typography variant="body2" sx={{ color: '#94a3b8', mt: 1 }}>Practice this matchup to improve</Typography>
+                </>
+              ) : (
+                <>
+                  <Typography variant="h5" sx={{ color: 'white', fontWeight: 'bold' }}>—</Typography>
+                  <Typography variant="body2" sx={{ color: '#94a3b8', mt: 1 }}>{replayHint}</Typography>
+                </>
+              )}
             </CardContent>
           </Card>
         </Box>
@@ -316,14 +412,14 @@ export function Dashboard() {
                         <Box component="span" sx={{ color: '#c084fc' }}>{match.opponentCharacter}</Box>
                       </TableCell> */}
                       {/* <TableCell sx={{ color: '#94a3b8' }}>{match.stage}</TableCell> */}
-                      <TableCell sx={{ color: '#cbd5e1' }}>{match.scoreUser} - {match.scoreOpponent}</TableCell>
+                      <TableCell sx={{ color: '#cbd5e1' }}>{formatScore(match)}</TableCell>
                       <TableCell>
                         <Chip
-                          label={match.result}
+                          label={match.result ?? 'No result'}
                           size="small"
                           sx={{
-                            bgcolor: match.result === 'Win' ? '#14532d' : '#7f1d1d',
-                            color: match.result === 'Win' ? '#bbf7d0' : '#fecaca',
+                            bgcolor: match.result === 'Win' ? '#14532d' : match.result === 'Loss' ? '#7f1d1d' : '#334155',
+                            color: match.result === 'Win' ? '#bbf7d0' : match.result === 'Loss' ? '#fecaca' : '#cbd5e1',
                           }}
                         />
                       </TableCell>
@@ -342,25 +438,12 @@ export function Dashboard() {
         </Card>
       </Container>
 
-      <AddMatchForm
-        open={showAddMatch}
-        onClose={() => setShowAddMatch(false)}
-        onSubmit={(formData) => {
-          setNewMatch(formData);
-          setShowAddMatch(false);
-        }}
-      />
+      <AddMatchForm open={showAddMatch} onClose={() => setShowAddMatch(false)} />
 
-      <ImportStartGGModal
-        open={showImportModal}
-        onClose={() => setShowImportModal(false)}
-        onImport={(matches) => {
-          setImportedMatches(matches);
-          setShowImportModal(false);
-        }}
-      />
+      <ImportStartGGModal open={showImportModal} onClose={() => setShowImportModal(false)} />
 
       <UploadSlpModal open={showUploadSlp} onClose={() => setShowUploadSlp(false)} />
+      <ProfileDialog open={showProfile} onClose={() => setShowProfile(false)} />
     </Box>
   );
 }

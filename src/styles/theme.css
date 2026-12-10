@@ -79,6 +79,9 @@
 }
 
 @theme inline {
+  /* Same font stack MUI uses by default, so the Tailwind pages match the MUI ones (Matches page, Dashboard) */
+  --font-sans: "Roboto", "Helvetica", "Arial", sans-serif;
+
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -125,6 +128,7 @@
   }
 
   body {
+    font-family: "Roboto", "Helvetica", "Arial", sans-serif;
     @apply bg-background text-foreground;
   }
 

@@ -11,16 +11,50 @@ import {
 } from '@mui/material';
 import { SportsEsports, EmojiEvents, TrendingUp } from '@mui/icons-material';
 import { useLogin } from '../hooks/useLogin';
+import { useRegister } from '../hooks/useRegister';
 
 export function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [formError, setFormError] = useState<string | null>(null);
   const loginMutation = useLogin();
+  const registerMutation = useRegister();
 
-  const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
+  const isRegister = mode === 'register';
+  const busy = loginMutation.isPending || registerMutation.isPending;
+
+  const handleSubmit = async (e: SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setFormError(null);
+
+    if (!isRegister) {
+      loginMutation.mutate({ email, password });
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setFormError('Passwords do not match.');
+      return;
+    }
+
+    try {
+      await registerMutation.mutateAsync({ email, password });
+    } catch {
+      return; // the register error is shown below the form
+    }
+    // Registering doesn't set the login cookie, so log straight in with the same details
     loginMutation.mutate({ email, password });
   };
+
+  function switchMode() {
+    setMode(isRegister ? 'login' : 'register');
+    setConfirmPassword('');
+    setFormError(null);
+    loginMutation.reset();
+    registerMutation.reset();
+  }
 
   const handleDemoLogin = () => {
     loginMutation.mutate({ email: 'demo@example.com', password: 'demopassword' });
@@ -78,10 +112,10 @@ export function LoginPage() {
         >
           <CardContent sx={{ p: 3 }}>
             <Typography variant="h5" align="center" sx={{ color: 'white', mb: 0.5 }}>
-              Welcome Back
+              {isRegister ? 'Create an Account' : 'Welcome Back'}
             </Typography>
             <Typography align="center" sx={{ color: '#94a3b8', mb: 3 }} variant="body2">
-              Enter your credentials to access your stats
+              {isRegister ? 'Sign up to start tracking your sets and replays' : 'Enter your credentials to access your stats'}
             </Typography>
 
             <Box component="form" onSubmit={handleSubmit} sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -124,19 +158,61 @@ export function LoginPage() {
                 }}
               />
 
+              {isRegister && (
+                <TextField
+                  label="Confirm Password"
+                  type="password"
+                  placeholder="••••••••"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  required
+                  fullWidth
+                  helperText="At least 8 characters"
+                  InputLabelProps={{ sx: { color: '#e2e8f0' } }}
+                  FormHelperTextProps={{ sx: { color: '#64748b' } }}
+                  sx={{
+                    '& .MuiOutlinedInput-root': {
+                      bgcolor: '#1e293b',
+                      color: 'white',
+                      '& fieldset': { borderColor: '#334155' },
+                      '&:hover fieldset': { borderColor: '#ef4444' },
+                      '&.Mui-focused fieldset': { borderColor: '#ef4444' },
+                    },
+                  }}
+                />
+              )}
+
+              {formError && <Alert severity="error">{formError}</Alert>}
+              {registerMutation.isError && <Alert severity="error">{registerMutation.error.message}</Alert>}
               {loginMutation.isError && <Alert severity="error">{loginMutation.error.message}</Alert>}
 
               <Button
                 type="submit"
                 variant="contained"
-                disabled={loginMutation.isPending}
+                disabled={busy}
                 fullWidth
                 sx={{ bgcolor: '#dc2626', '&:hover': { bgcolor: '#b91c1c' } }}
               >
-                {loginMutation.isPending ? 'Signing in...' : 'Sign In'}
+                {isRegister
+                  ? (busy ? 'Creating account...' : 'Register')
+                  : (busy ? 'Signing in...' : 'Sign In')}
               </Button>
             </Box>
 
+            <Typography align="center" variant="body2" sx={{ mt: 2, color: '#94a3b8' }}>
+              {isRegister ? 'Already have an account?' : "Don't have an account?"}{' '}
+              <Button
+                type="button"
+                onClick={switchMode}
+                disabled={busy}
+                size="small"
+                sx={{ color: '#f87171', textTransform: 'none', fontWeight: 600, p: 0, minWidth: 0, verticalAlign: 'baseline', '&:hover': { bgcolor: 'transparent', textDecoration: 'underline' } }}
+              >
+                {isRegister ? 'Sign in' : 'Register'}
+              </Button>
+            </Typography>
+
+            {!isRegister && (
             <Box sx={{ mt: 2 }}>
               <Button
                 type="button"
@@ -154,6 +230,7 @@ export function LoginPage() {
                 Quick Demo Login
               </Button>
             </Box>
+            )}
 
             <Box sx={{ mt: 3, pt: 3, borderTop: '1px solid #1e293b', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, color: '#cbd5e1' }}>

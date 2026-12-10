@@ -1,8 +1,8 @@
 import { useState } from "react";
+import type { ChangeEvent, FormEvent } from "react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
-import { Textarea } from "./ui/textarea";
 import {
   Dialog,
   DialogContent,
@@ -17,305 +17,211 @@ import {
   SelectTrigger,
   SelectValue,
 } from "./ui/select";
-import { X } from "lucide-react";
-
-// All playable SSBM characters
-const characters = [
-  "Fox",
-  "Falco",
-  "Marth",
-  "Sheik",
-  "Jigglypuff",
-  "Peach",
-  "Captain Falcon",
-  "Ice Climbers",
-  "Pikachu",
-  "Samus",
-  "Dr. Mario",
-  "Yoshi",
-  "Luigi",
-  "Ganondorf",
-  "Mario",
-  "Young Link",
-  "Donkey Kong",
-  "Link",
-  "Mr. Game & Watch",
-  "Roy",
-  "Mewtwo",
-  "Zelda",
-  "Ness",
-  "Pichu",
-  "Bowser",
-  "Kirby",
-];
-
-// Tournament legal stages
-const stages = [
-  "Battlefield",
-  "Final Destination",
-  "Dream Land",
-  "Fountain of Dreams",
-  "Yoshi's Story",
-  "Pokemon Stadium",
-];
+import { useCreateSet } from "../hooks/useCreateSet";
+import { checkSetInput } from "../types/sets";
+import type { MatchResult } from "../types/sets";
 
 interface AddMatchFormProps {
   open: boolean;
   onClose: () => void;
-  onSubmit: (matchData: MatchFormData) => void;
 }
 
-export interface MatchFormData {
-  date: string;
-  opponentName: string;
-  myCharacter: string;
-  opponentCharacter: string;
-  stage: string;
-  winner: "me" | "opponent";
-  score: string;
-  notes: string;
+function today() {
+  return new Date().toISOString().split("T")[0];
 }
 
-export function AddMatchForm({ open, onClose, onSubmit }: AddMatchFormProps) {
-  const [formData, setFormData] = useState<MatchFormData>({
-    date: new Date().toISOString().split('T')[0],
-    opponentName: "",
-    myCharacter: "",
-    opponentCharacter: "",
-    stage: "",
-    winner: "me",
-    score: "",
-    notes: "",
-  });
+const inputClass = "border-slate-700 bg-slate-800 text-white placeholder:text-slate-500";
 
-  const [notesLength, setNotesLength] = useState(0);
-  const maxNotesLength = 140;
+export function AddMatchForm({ open, onClose }: AddMatchFormProps) {
+  const createSet = useCreateSet();
+  const [date, setDate] = useState(today());
+  const [opponentTag, setOpponentTag] = useState("");
+  const [tournamentName, setTournamentName] = useState("");
+  const [roundName, setRoundName] = useState("");
+  const [result, setResult] = useState("Win"); // "Win", "Loss" or "None"
+  const [scoreUser, setScoreUser] = useState("");
+  const [scoreOpponent, setScoreOpponent] = useState("");
+  const [error, setError] = useState<string | null>(null);
 
-  const handleNotesChange = (value: string) => {
-    if (value.length <= maxNotesLength) {
-      setFormData({ ...formData, notes: value });
-      setNotesLength(value.length);
-    }
-  };
+  function resetForm() {
+    setDate(today());
+    setOpponentTag("");
+    setTournamentName("");
+    setRoundName("");
+    setResult("Win");
+    setScoreUser("");
+    setScoreOpponent("");
+    setError(null);
+    createSet.reset();
+  }
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    onSubmit(formData);
-    // Reset form
-    setFormData({
-      date: new Date().toISOString().split('T')[0],
-      opponentName: "",
-      myCharacter: "",
-      opponentCharacter: "",
-      stage: "",
-      winner: "me",
-      score: "",
-      notes: "",
-    });
-    setNotesLength(0);
+  function handleClose() {
+    if (createSet.isPending) return;
+    resetForm();
     onClose();
-  };
+  }
+
+  function handleText(setter: (value: string) => void) {
+    return function (event: ChangeEvent<HTMLInputElement>) {
+      setter(event.target.value);
+    };
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+
+    const chosenResult: MatchResult | null = result === "None" ? null : (result as MatchResult);
+    const checked = checkSetInput(opponentTag, scoreUser, scoreOpponent, chosenResult);
+    if (checked.error) {
+      setError(checked.error);
+      return;
+    }
+
+    try {
+      await createSet.mutateAsync({
+        opponentTag: opponentTag.trim(),
+        tournamentName: tournamentName.trim() === "" ? null : tournamentName.trim(),
+        roundName: roundName.trim() === "" ? null : roundName.trim(),
+        result: chosenResult,
+        scoreUser: checked.scoreUser,
+        scoreOpponent: checked.scoreOpponent,
+        playedAt: new Date(`${date}T12:00:00`).toISOString(),
+      });
+      resetForm();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't save the match");
+    }
+  }
 
   return (
-    <Dialog open={open} onOpenChange={onClose}>
+    <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto border-slate-800 bg-slate-900 text-white">
         <DialogHeader>
           <DialogTitle className="text-2xl text-white">Add Match Record</DialogTitle>
           <DialogDescription className="text-slate-400">
-            Manually enter details about your match
+            Manually add a set, like a local, a money match or friendlies
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-6 mt-4">
-          {/* Date */}
-          <div className="space-y-2">
-            <Label htmlFor="date" className="text-slate-200">
-              Match Date
-            </Label>
-            <Input
-              id="date"
-              type="date"
-              value={formData.date}
-              onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-              className="bg-slate-800 border-slate-700 text-white focus:border-red-500"
-              required
-            />
-          </div>
-
-          {/* Opponent Name */}
-          <div className="space-y-2">
-            <Label htmlFor="opponent" className="text-slate-200">
-              Opponent Name/Tag
-            </Label>
-            <Input
-              id="opponent"
-              type="text"
-              placeholder="e.g., Mango, Zain, Hungrybox"
-              value={formData.opponentName}
-              onChange={(e) => setFormData({ ...formData, opponentName: e.target.value })}
-              className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 focus:border-red-500"
-              required
-            />
-          </div>
-
-          {/* Characters Section */}
+        <form onSubmit={handleSubmit} className="space-y-5 mt-4">
+          {/* Opponent + date */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label htmlFor="myCharacter" className="text-slate-200">
-                Your Character
-              </Label>
-              <Select
-                value={formData.myCharacter}
-                onValueChange={(value) => setFormData({ ...formData, myCharacter: value })}
-                required
-              >
-                <SelectTrigger className="bg-slate-800 border-slate-700 text-white focus:border-red-500">
-                  <SelectValue placeholder="Select your character" />
-                </SelectTrigger>
-                <SelectContent className="bg-slate-800 border-slate-700 text-white max-h-[300px]">
-                  {characters.map((character) => (
-                    <SelectItem 
-                      key={character} 
-                      value={character}
-                      className="focus:bg-slate-700 focus:text-white"
-                    >
-                      {character}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="opponentCharacter" className="text-slate-200">
-                Opponent Character
-              </Label>
-              <Select
-                value={formData.opponentCharacter}
-                onValueChange={(value) => setFormData({ ...formData, opponentCharacter: value })}
-                required
-              >
-                <SelectTrigger className="bg-slate-800 border-slate-700 text-white focus:border-red-500">
-                  <SelectValue placeholder="Select opponent's character" />
-                </SelectTrigger>
-                <SelectContent className="bg-slate-800 border-slate-700 text-white max-h-[300px]">
-                  {characters.map((character) => (
-                    <SelectItem 
-                      key={character} 
-                      value={character}
-                      className="focus:bg-slate-700 focus:text-white"
-                    >
-                      {character}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-
-          {/* Stage */}
-          <div className="space-y-2">
-            <Label htmlFor="stage" className="text-slate-200">
-              Stage
-            </Label>
-            <Select
-              value={formData.stage}
-              onValueChange={(value) => setFormData({ ...formData, stage: value })}
-              required
-            >
-              <SelectTrigger className="bg-slate-800 border-slate-700 text-white focus:border-red-500">
-                <SelectValue placeholder="Select stage" />
-              </SelectTrigger>
-              <SelectContent className="bg-slate-800 border-slate-700 text-white">
-                {stages.map((stage) => (
-                  <SelectItem 
-                    key={stage} 
-                    value={stage}
-                    className="focus:bg-slate-700 focus:text-white"
-                  >
-                    {stage}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Winner and Score Section */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="winner" className="text-slate-200">
-                Set Winner
-              </Label>
-              <Select
-                value={formData.winner}
-                onValueChange={(value) => setFormData({ ...formData, winner: value as "me" | "opponent" })}
-                required
-              >
-                <SelectTrigger className="bg-slate-800 border-slate-700 text-white focus:border-red-500">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="bg-slate-800 border-slate-700 text-white">
-                  <SelectItem value="me" className="focus:bg-slate-700 focus:text-white">
-                    You Won
-                  </SelectItem>
-                  <SelectItem value="opponent" className="focus:bg-slate-700 focus:text-white">
-                    Opponent Won
-                  </SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="score" className="text-slate-200">
-                Score (e.g., 3-2)
-              </Label>
+              <Label htmlFor="opponentTag" className="text-slate-200">Opponent *</Label>
               <Input
-                id="score"
-                type="text"
-                placeholder="3-2"
-                value={formData.score}
-                onChange={(e) => setFormData({ ...formData, score: e.target.value })}
-                className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 focus:border-red-500"
+                id="opponentTag"
+                placeholder="Their tag"
+                value={opponentTag}
+                onChange={handleText(setOpponentTag)}
                 required
+                className={inputClass}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="date" className="text-slate-200">Date *</Label>
+              <Input
+                id="date"
+                type="date"
+                value={date}
+                onChange={handleText(setDate)}
+                required
+                className={inputClass}
               />
             </div>
           </div>
 
-          {/* Notes */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <Label htmlFor="notes" className="text-slate-200">
-                Notes (Optional)
-              </Label>
-              <span className={`text-sm ${notesLength >= maxNotesLength ? 'text-red-400' : 'text-slate-400'}`}>
-                {notesLength}/{maxNotesLength}
-              </span>
+          {/* Tournament + round */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="tournamentName" className="text-slate-200">Tournament</Label>
+              <Input
+                id="tournamentName"
+                placeholder="e.g. Sunday Local #41, Friendlies"
+                value={tournamentName}
+                onChange={handleText(setTournamentName)}
+                className={inputClass}
+              />
             </div>
-            <Textarea
-              id="notes"
-              placeholder="Add notes about the match, key moments, what you learned, etc."
-              value={formData.notes}
-              onChange={(e) => handleNotesChange(e.target.value)}
-              className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500 focus:border-red-500 resize-none"
-              rows={3}
-            />
+            <div className="space-y-2">
+              <Label htmlFor="roundName" className="text-slate-200">Round</Label>
+              <Input
+                id="roundName"
+                placeholder="e.g. Losers Round 1"
+                value={roundName}
+                onChange={handleText(setRoundName)}
+                className={inputClass}
+              />
+            </div>
           </div>
 
-          {/* Action Buttons */}
-          <div className="flex gap-3 pt-4">
+          {/* Result + score */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="space-y-2">
+              <Label htmlFor="result" className="text-slate-200">Result</Label>
+              <Select value={result} onValueChange={setResult}>
+                <SelectTrigger id="result" className="border-slate-700 bg-slate-800 text-white">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="border-slate-700 bg-slate-800">
+                  <SelectItem value="Win" className="text-white focus:bg-slate-700 focus:text-white">Win</SelectItem>
+                  <SelectItem value="Loss" className="text-white focus:bg-slate-700 focus:text-white">Loss</SelectItem>
+                  <SelectItem value="None" className="text-white focus:bg-slate-700 focus:text-white">No result (friendlies)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="scoreUser" className="text-slate-200">Your score</Label>
+              <Input
+                id="scoreUser"
+                type="number"
+                min={0}
+                placeholder="Optional"
+                value={scoreUser}
+                onChange={handleText(setScoreUser)}
+                className={inputClass}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="scoreOpponent" className="text-slate-200">Their score</Label>
+              <Input
+                id="scoreOpponent"
+                type="number"
+                min={0}
+                placeholder="Optional"
+                value={scoreOpponent}
+                onChange={handleText(setScoreOpponent)}
+                className={inputClass}
+              />
+            </div>
+          </div>
+          <p className="text-slate-500 text-xs -mt-2">
+            Leave both scores empty if you didn't keep score. Sets with no result don't count toward your win rate.
+          </p>
+
+          {error && (
+            <p role="alert" className="rounded-md border border-red-800 bg-red-950/50 px-3 py-2 text-sm text-red-300">
+              {error}
+            </p>
+          )}
+
+          <div className="flex justify-end gap-3 pt-2">
             <Button
               type="button"
-              variant="outline"
-              onClick={onClose}
-              className="flex-1 border-slate-700 bg-slate-800 text-white hover:bg-slate-700"
+              variant="ghost"
+              onClick={handleClose}
+              disabled={createSet.isPending}
+              className="text-slate-400 hover:text-white hover:bg-slate-800"
             >
               Cancel
             </Button>
             <Button
               type="submit"
-              className="flex-1 bg-red-600 hover:bg-red-700 text-white"
+              disabled={createSet.isPending}
+              className="bg-red-600 hover:bg-red-700 text-white"
             >
-              Save Match
+              {createSet.isPending ? "Saving..." : "Add Match"}
             </Button>
           </div>
         </form>

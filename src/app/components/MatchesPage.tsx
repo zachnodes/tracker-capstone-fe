@@ -34,7 +34,7 @@ import {
   Groups as UsersRound,
 } from "@mui/icons-material";
 import { useSets } from "../hooks/useSets";
-import { SetRecord, isWin, winPct, MatchSource } from "../types/sets";
+import { SetRecord, isWin, hasResult, winPct, MatchSource } from "../types/sets";
 
 const PAGE_SIZE = 8;
 
@@ -45,6 +45,20 @@ const sourceStyles: Record<MatchSource, { borderColor: string; bgcolor: string; 
 
 const winChip = { border: "1px solid rgba(16,185,129,0.25)", bgcolor: "rgba(16,185,129,0.1)", color: "#6ee7b7" };
 const lossChip = { border: "1px solid rgba(239,68,68,0.25)", bgcolor: "rgba(239,68,68,0.1)", color: "#fca5a5" };
+const noResultChip = { border: "1px solid #475569", bgcolor: "rgba(51,65,85,0.4)", color: "#cbd5e1" };
+
+function resultChipSx(result: SetRecord["result"]) {
+  if (result === "Win") return winChip;
+  if (result === "Loss") return lossChip;
+  return noResultChip;
+}
+
+// The result filter's "No result" option has the value "None"
+function matchesResultFilter(match: SetRecord, filter: string) {
+  if (filter === "All") return true;
+  if (filter === "None") return match.result === null;
+  return match.result === filter;
+}
 
 const cardSx = {
   border: "1px solid #1e293b",
@@ -120,6 +134,7 @@ export function MatchesPage({ username, onBack, onLogout }: MatchesPageProps) {
   const { data: sets } = useSets();
   const matches: SetRecord[] = sets ?? [];
   const totalSets = matches.length;
+  const decidedSets = matches.filter(hasResult).length; // win rate skips sets with no result
   const wins = matches.filter(isWin).length;
 
   const filteredMatches = useMemo(() => {
@@ -133,7 +148,7 @@ export function MatchesPage({ username, onBack, onLogout }: MatchesPageProps) {
           );
         return (
           matchesQuery &&
-          (resultFilter === "All" || match.result === resultFilter) &&
+          matchesResultFilter(match, resultFilter) &&
           (sourceFilter === "All" || match.source === sourceFilter)
         );
       })
@@ -310,7 +325,7 @@ export function MatchesPage({ username, onBack, onLogout }: MatchesPageProps) {
               <Typography sx={{ mt: 0.5, fontSize: 10, textTransform: "uppercase", letterSpacing: "0.05em", color: "#64748b" }}>Wins</Typography>
             </Box>
             <Box sx={{ px: 2.5, py: 2, borderLeft: "1px solid #1e293b" }}>
-              <Typography sx={{ fontFamily: "monospace", fontSize: 24, fontWeight: 700, color: "#f87171" }}>{winPct(totalSets, wins)}%</Typography>
+              <Typography sx={{ fontFamily: "monospace", fontSize: 24, fontWeight: 700, color: "#f87171" }}>{winPct(decidedSets, wins)}%</Typography>
               <Typography sx={{ mt: 0.5, fontSize: 10, textTransform: "uppercase", letterSpacing: "0.05em", color: "#64748b" }}>Win rate</Typography>
             </Box>
           </Box>
@@ -354,6 +369,7 @@ export function MatchesPage({ username, onBack, onLogout }: MatchesPageProps) {
               <MenuItem value="All">All</MenuItem>
               <MenuItem value="Win">Win</MenuItem>
               <MenuItem value="Loss">Loss</MenuItem>
+              <MenuItem value="None">No result</MenuItem>
             </TextField>
             <TextField
               select
@@ -439,12 +455,18 @@ export function MatchesPage({ username, onBack, onLogout }: MatchesPageProps) {
                     </TableCell>
                     <TableCell sx={{ fontSize: 14, color: "#94a3b8" }}>{match.roundName}</TableCell>
                     <TableCell>
-                      <Box component="span" sx={{ fontFamily: "monospace", fontSize: 16, fontWeight: 700, color: "white" }}>{match.scoreUser}</Box>
-                      <Box component="span" sx={{ mx: 1, color: "#475569" }}>-</Box>
-                      <Box component="span" sx={{ fontFamily: "monospace", fontSize: 16, color: "#94a3b8" }}>{match.scoreOpponent}</Box>
+                      {match.scoreUser === null ? (
+                        <Box component="span" sx={{ color: "#475569" }}>—</Box>
+                      ) : (
+                        <>
+                          <Box component="span" sx={{ fontFamily: "monospace", fontSize: 16, fontWeight: 700, color: "white" }}>{match.scoreUser}</Box>
+                          <Box component="span" sx={{ mx: 1, color: "#475569" }}>-</Box>
+                          <Box component="span" sx={{ fontFamily: "monospace", fontSize: 16, color: "#94a3b8" }}>{match.scoreOpponent}</Box>
+                        </>
+                      )}
                     </TableCell>
                     <TableCell>
-                      <Chip label={match.result} size="small" sx={match.result === "Win" ? winChip : lossChip} />
+                      <Chip label={match.result ?? "No result"} size="small" sx={resultChipSx(match.result)} />
                     </TableCell>
                     <TableCell>
                       <Chip label={match.source} size="small" variant="outlined" sx={sourceStyles[match.source]} />
@@ -483,7 +505,7 @@ export function MatchesPage({ username, onBack, onLogout }: MatchesPageProps) {
                     </Box>
                     <Typography component="h2" sx={{ fontWeight: 600, color: "white" }}>{match.opponentTag}</Typography>
                   </Box>
-                  <Chip label={match.result} size="small" sx={match.result === "Win" ? winChip : lossChip} />
+                  <Chip label={match.result ?? "No result"} size="small" sx={resultChipSx(match.result)} />
                 </Box>
                 <Box sx={{ mb: 2, borderLeft: "2px solid rgba(239,68,68,0.6)", pl: 1.5 }}>
                   <Typography sx={{ fontSize: 14, fontWeight: 500, color: "#e2e8f0" }}>{match.tournamentName}</Typography>
@@ -498,9 +520,15 @@ export function MatchesPage({ username, onBack, onLogout }: MatchesPageProps) {
                     <Chip label={match.source} size="small" variant="outlined" sx={sourceStyles[match.source]} />
                   </Box>
                   <Typography sx={{ fontFamily: "monospace", fontSize: 18, fontWeight: 700, color: "white" }}>
-                    {match.scoreUser}
-                    <Box component="span" sx={{ mx: 1, color: "#475569" }}>-</Box>
-                    <Box component="span" sx={{ color: "#94a3b8" }}>{match.scoreOpponent}</Box>
+                    {match.scoreUser === null ? (
+                      <Box component="span" sx={{ color: "#475569" }}>—</Box>
+                    ) : (
+                      <>
+                        {match.scoreUser}
+                        <Box component="span" sx={{ mx: 1, color: "#475569" }}>-</Box>
+                        <Box component="span" sx={{ color: "#94a3b8" }}>{match.scoreOpponent}</Box>
+                      </>
+                    )}
                   </Typography>
                 </Box>
               </Box>
